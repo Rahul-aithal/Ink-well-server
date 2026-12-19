@@ -15,6 +15,12 @@ app.use(express.json({ limit: "16kb" }));
 app.use(express.urlencoded({ extended: false, limit: "16kb" }));
 app.use(express.static("public"));
 app.use(cookieParser());
+// Express 5 leaves req.body undefined when a request has no body; keep the
+// Express 4 behaviour so controllers that destructure req.body still work
+app.use((req, res, next) => {
+    if (req.body === undefined) req.body = {};
+    next();
+});
 
 //Routes
 
