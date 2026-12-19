@@ -356,7 +356,7 @@ const refreshAccessToken = asyncHandler(async (req, res) => {
             sameSite: "None",
         };
 
-        const { accessToken, newRefreshToken } =
+        const { accessToken, refreshToken: newRefreshToken } =
             await generateAccessAndRefereshTokens(user._id);
 
         return res
