@@ -154,6 +154,7 @@ import { Comment } from "../models/comment.models.js";
 import uploadCloudinaryResult, { getURL } from "../utils/Cloudinary.js";
 import axios from "axios";
 import { NOTIFY_URL } from "../constants.js";
+import { notifyUsers } from "../utils/notify.js";
 
 const getAllStorys = asyncHandler(async (req, res) => {
     const {
@@ -287,16 +288,11 @@ const WriteStory = asyncHandler(async (req, res) => {
                     "Something went wrong while creating story"
                 );
             }
-            authorsId.forEach(async (id) => {
-                const user = await User.findById(id);
-                await axios.post(`${NOTIFY_URL}/notify_user`, {
-                    username: user.username,
-                    email: user.email,
-                    userId: id,
-                    message: `${populatedStory.title} has been created and you are the owner`,
-                    sentiment: "positive",
-                });
-            });
+            // Fire and forget: notifyUsers never rejects, so it can't crash the server
+            notifyUsers(
+                authorsId,
+                `${populatedStory.title} has been created and you are the owner`
+            );
             res.status(201).json(
                 new ApiResponse(
                     200,
@@ -362,16 +358,10 @@ const updateStoryThumb = asyncHandler(async (req, res) => {
     story.avatar = filePublicURL;
     await story.save();
 
-    story.owners.forEach(async (id) => {
-        const user = await User.findById(id);
-        await axios.post(`${NOTIFY_URL}/notify_user`, {
-            username: user.username,
-            email: user.email,
-            userId: id,
-            message: `${story.title} thumbnail had been updated by ${req.user.username}`,
-            sentiment: "positive",
-        });
-    });
+    notifyUsers(
+        story.owners,
+        `${story.title} thumbnail had been updated by ${req.user.username}`
+    );
 
     res.status(200).json(new ApiResponse(200, { imageURL: story.avatar }));
 });

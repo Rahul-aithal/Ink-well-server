@@ -7,6 +7,12 @@ dotenv.config({
     path:'./.env'
 })
 
+// Last line of defence: log a stray promise rejection instead of letting Node
+// exit with status 1 and take the whole server down.
+process.on("unhandledRejection", (reason) => {
+    console.error("Unhandled promise rejection:", reason?.message || reason);
+});
+
 ConnnectDb()
 .then(
     ()=>{
