@@ -164,6 +164,7 @@ const getAllStorys = asyncHandler(async (req, res) => {
         sortType,
         username,
         story = false,
+        open,
     } = req.query;
 
     //TODO: get all storys based on search, sort
@@ -177,6 +178,9 @@ const getAllStorys = asyncHandler(async (req, res) => {
 
     if (username) {
         filter.owners = username; // Filter by owner ID if provided
+    }
+    if (open === "true") {
+        filter.isOpen = true;
     }
 
     // Build the sort object
@@ -193,7 +197,7 @@ const getAllStorys = asyncHandler(async (req, res) => {
             .sort(sort)
             .limit(parseInt(limit))
             .select(
-                `-createdAt -updatedAt -isEditable ${!story ? "-story" : ""} -__v`
+                `-createdAt -updatedAt -isEditable -parts ${!story ? "-story" : ""} -__v`
             );
         // Fetch the total count of stories for pagination purposes
         const totalStories = await Story.countDocuments(filter);
@@ -216,6 +220,7 @@ const WriteStory = asyncHandler(async (req, res) => {
         genre,
         owners = "",
         isEditable = false,
+        isOpen = false,
     } = req.body;
 
     const filePath = req.file?.path;
@@ -226,10 +231,15 @@ const WriteStory = asyncHandler(async (req, res) => {
     if (!title || !description || !story || !genre) {
         throw new ApiError(400, "All fields are required");
     }
-    let authors = owners.toString().split(",");
+    // Ignore blanks: "".split(",") is [""], and one name used to be skipped.
+    let authors = owners
+        .toString()
+        .split(",")
+        .map((author) => author.trim())
+        .filter(Boolean);
     let authorsId = [];
 
-    if (authors.length > 1) {
+    if (authors.length > 0) {
         try {
             authorsId = await Promise.all(
                 authors.map(async (author) => {
@@ -266,6 +276,7 @@ const WriteStory = asyncHandler(async (req, res) => {
         story,
         owners: authorsId,
         isEditable,
+        isOpen: isOpen === true || isOpen === "true",
         avatar: filePublicURL,
     });
 
@@ -315,9 +326,9 @@ const getstoryById = asyncHandler(async (req, res) => {
     }
     try {
         // Find the story by its ID and populate the 'owners' field
-        const story = await Story.findById(storyId).select(
-            "-__v  -createdAt -updatedAt "
-        );
+        const story = await Story.findById(storyId)
+            .select("-__v  -createdAt -updatedAt ")
+            .populate("parts.author", "username");
 
         if (!story) {
             res.status(404);
@@ -796,7 +807,81 @@ const deleteComments = asyncHandler(async (req, res) => {
     return res.status(200).json(new ApiResponse(200, commentedStory));
 });
 
+const isOwnerOf = (story, user) =>
+    story.owners.some((ownerId) => ownerId.equals(user._id));
+
+const findStory = async (storyId) => {
+    if (!mongoose.Types.ObjectId.isValid(storyId)) {
+        throw new ApiError(400, "Invalid story ID");
+    }
+    const story = await Story.findById(storyId);
+    if (!story) {
+        throw new ApiError(404, "Story not found");
+    }
+    return story;
+};
+
+const partsOf = async (story) => {
+    await story.populate("parts.author", "username");
+    return story.parts;
+};
+
+const addStoryPart = asyncHandler(async (req, res) => {
+    const text = req.body.text?.toString().trim();
+    if (!text) {
+        throw new ApiError(400, "Write something first");
+    }
+    if (text.length > 5000) {
+        throw new ApiError(400, "A part can be at most 5000 characters");
+    }
+    const story = await findStory(req.params.storyId);
+    if (!story.isOpen && !isOwnerOf(story, req.user)) {
+        throw new ApiError(403, "This story isn't open for new parts");
+    }
+
+    story.parts.push({ author: req.user._id, text });
+    await story.save();
+
+    const others = story.owners.filter((id) => !id.equals(req.user._id));
+    notifyUsers(others, `${req.user.username} added a part to ${story.title}`);
+
+    res.status(201).json(new ApiResponse(201, { parts: await partsOf(story) }));
+});
+
+const deleteStoryPart = asyncHandler(async (req, res) => {
+    const story = await findStory(req.params.storyId);
+    if (!isOwnerOf(story, req.user)) {
+        throw new ApiError(403, "Only the story's owners can remove parts");
+    }
+    const part = story.parts.id(req.params.partId);
+    if (!part) {
+        throw new ApiError(404, "Part not found");
+    }
+    part.deleteOne();
+    await story.save();
+
+    res.status(200).json(new ApiResponse(200, { parts: await partsOf(story) }));
+});
+
+const setStoryOpen = asyncHandler(async (req, res) => {
+    const { isOpen } = req.body;
+    if (typeof isOpen !== "boolean") {
+        throw new ApiError(400, "isOpen must be true or false");
+    }
+    const story = await findStory(req.params.storyId);
+    if (!isOwnerOf(story, req.user)) {
+        throw new ApiError(403, "Only the story's owners can change this");
+    }
+    story.isOpen = isOpen;
+    await story.save();
+
+    res.status(200).json(new ApiResponse(200, { isOpen: story.isOpen }));
+});
+
 export {
+    addStoryPart,
+    deleteStoryPart,
+    setStoryOpen,
     getAllStorys,
     WriteStory,
     getstoryById,
