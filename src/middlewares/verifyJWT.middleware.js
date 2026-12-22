@@ -24,6 +24,10 @@ export const verifyToken = asyncHandler(async (req, res, next) => {
         req.user = user;
         next();
     } catch (err) {
+        // Keep our own 401s (no token, user gone) instead of turning them into a 500.
+        if (err instanceof ApiError) {
+            throw err;
+        }
         if (err.name === 'TokenExpiredError') {
             throw new ApiError(401, "Token has expired");
         } else if (err.name === 'JsonWebTokenError') {
